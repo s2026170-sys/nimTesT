@@ -51,7 +51,6 @@ proc createBox(name: cstring, w, h, d: float, scene: Scene): Mesh {.importjs: "B
 proc createSphere(name: cstring, diameter: float, scene: Scene): Mesh {.importjs: "BABYLON.MeshBuilder.CreateSphere(#, {diameter: #}, #)".}
 proc createGround(name: cstring, w, h: float, scene: Scene): Mesh {.importjs: "BABYLON.MeshBuilder.CreateGround(#, {width: #, height: #}, #)".}
 
-# GLBファイル読み込み用関数
 proc importMesh(meshNames, rootUrl, fileName: cstring, scene: Scene, onSuccess: proc(meshes: seq[Mesh])) {.importjs: "BABYLON.SceneLoader.ImportMesh(#, #, #, #, #)".}
 proc cloneMesh(mesh: Mesh, name: cstring, newParent: TransformNode): Mesh {.importjs: "#.clone(#, #)".}
 
@@ -86,7 +85,8 @@ proc main() =
   sunLight.position = newVector3(40, 80, -40)
   sunLight.intensity = 0.9
 
-  let sg = newShadowGenerator(2048, sunLight)
+  # 発熱を抑えつつ綺麗な影を出すため 1024 に最適化
+  let sg = newShadowGenerator(1024, sunLight)
   sg.useBlurExponentialShadowMap = true
 
   let groundMat = newStandardMaterial("groundMat", scene)
@@ -108,7 +108,6 @@ proc main() =
   ground.material = groundMat
   ground.receiveShadows = true
 
-  # 障害物配置
   var walls: seq[Mesh] = @[]
   let wallData = [
     (-10.0, 15.0, 6.0, 2.5, 1.5),
@@ -123,14 +122,11 @@ proc main() =
     sg.addShadowCaster(w, true)
     walls.add(w)
 
-  # 自機と敵戦車の親ノード
   let playerRoot = newTransformNode("playerRoot", scene)
   var enemies: seq[TransformNode] = @[]
 
-  # tank.glb を読み込んで自機と敵に適用
   importMesh("", "./", "tank.glb", scene, proc(meshes: seq[Mesh]) =
     if meshes.len > 0:
-      # クォータニオン干渉を防ぐための専用ホルダノードを挟む
       let playerHolder = newTransformNode("playerHolder", scene)
       playerHolder.parent = playerRoot
       playerHolder.scaling = newVector3(0.45, 0.45, 0.45)
@@ -156,9 +152,15 @@ proc main() =
         enemies.add(eRoot)
   )
 
+  # 戦車物理パラメータ（左右の履帯の速度差と慣性）
   var tankX = 0.0
   var tankZ = 0.0
   var hullAngle = 0.0
+  var leftTrackVel = 0.0   # 左履帯の速度
+  var rightTrackVel = 0.0  # 右履帯の速度
+  var pitchAngle = 0.0     # 車体の前後の傾き（サスペンション表現）
+  var rollAngle = 0.0      # 車体の左右の傾き（遠心力ロール）
+
   var shells: seq[Shell] = @[]
   var explosions: seq[Explosion] = @[]
   var cooldown = 0
@@ -176,25 +178,67 @@ proc main() =
   engine.runRenderLoop(proc() =
     if cooldown > 0: dec cooldown
 
-    if keys[65]: hullAngle -= 0.025
-    if keys[68]: hullAngle += 0.025
+    # 目標とする左右履帯の速度を計算（信地旋回・超信地旋回の再現）
+    var targetLeft = 0.0
+    var targetRight = 0.0
+    let maxSpeed = 0.24
+    let turnPower = 0.16
 
-    var speed = 0.0
-    if keys[87]: speed = 0.22
-    if keys[83]: speed = -0.12
+    if keys[87]: # W（前進）
+      targetLeft += maxSpeed
+      targetRight += maxSpeed
+    if keys[83]: # S（後退）
+      targetLeft -= maxSpeed * 0.6
+      targetRight -= maxSpeed * 0.6
 
-    tankX += sin(hullAngle) * speed
-    tankZ += cos(hullAngle) * speed
+    if keys[65]: # A（左旋回：左履帯を落とし、右履帯を回す）
+      if keys[87] or keys[83]:
+        targetLeft *= 0.25 # 走行中の信地旋回（片側ブレーキ）
+        targetRight *= 1.1
+      else:
+        targetLeft = -turnPower # その場での超信地旋回
+        targetRight = turnPower
+
+    if keys[68]: # D（右旋回：右履帯を落とし、左履帯を回す）
+      if keys[87] or keys[83]:
+        targetRight *= 0.25 # 走行中の信地旋回（片側ブレーキ）
+        targetLeft *= 1.1
+      else:
+        targetLeft = turnPower # その場での超信地旋回
+        targetRight = -turnPower
+
+    # 慣性（重さ）：目標速度に向かって少しずつ近づく
+    let prevVel = (leftTrackVel + rightTrackVel) * 0.5
+    leftTrackVel += (targetLeft - leftTrackVel) * 0.06
+    rightTrackVel += (targetRight - rightTrackVel) * 0.06
+
+    # 左右履帯の速度差から前進速度と旋回角速度を算出
+    let forwardVel = (leftTrackVel + rightTrackVel) * 0.5
+    let angularVel = (leftTrackVel - rightTrackVel) * 0.09
+
+    # 加速度から車体の前後の傾き（ピッチ）と左右の傾き（ロール）を計算
+    let accel = forwardVel - prevVel
+    pitchAngle += (-accel * 1.8 - pitchAngle) * 0.15
+    rollAngle += (-angularVel * forwardVel * 4.5 - rollAngle) * 0.15
+
+    hullAngle += angularVel
+    tankX += sin(hullAngle) * forwardVel
+    tankZ += cos(hullAngle) * forwardVel
 
     playerRoot.position.x = tankX
     playerRoot.position.z = tankZ
     playerRoot.rotation.y = hullAngle
+    playerRoot.rotation.x = pitchAngle
+    playerRoot.rotation.z = rollAngle
 
+    # 発射（スペースキー）
     if keys[32] and cooldown == 0:
       let sMesh = createSphere("shell", 0.35, scene)
       sMesh.position = newVector3(tankX + sin(hullAngle) * 4.2, 1.5, tankZ + cos(hullAngle) * 4.2)
       sMesh.material = shellMat
       shells.add(Shell(mesh: sMesh, vx: sin(hullAngle) * 1.4, vz: cos(hullAngle) * 1.4, life: 90))
+      # 発射の反動で車体が後ろに仰け反る！
+      pitchAngle -= 0.08
       cooldown = 25
 
     var i = 0
@@ -246,8 +290,11 @@ proc main() =
       else:
         inc k
 
-    camera.position.x = tankX - sin(hullAngle) * 12.0
-    camera.position.z = tankZ - cos(hullAngle) * 12.0
+    # カメラも車体の動きに少し遅れて追従（重厚感アップ）
+    let targetCamX = tankX - sin(hullAngle) * 12.0
+    let targetCamZ = tankZ - cos(hullAngle) * 12.0
+    camera.position.x += (targetCamX - camera.position.x) * 0.12
+    camera.position.z += (targetCamZ - camera.position.z) * 0.12
     camera.position.y = 5.5
     camera.setTarget(newVector3(tankX + sin(hullAngle) * 8.0, 1.8, tankZ + cos(hullAngle) * 8.0))
 
