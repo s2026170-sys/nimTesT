@@ -69,18 +69,18 @@ type
     life: int
 
 # --- 戦車3Dモデル構築プロシージャ ---
-proc buildTankModel(prefix: cstring, bodyMat, darkMat, wheelMat: StandardMaterial, sg: ShadowGenerator, scene: Scene): tuple[root, turret: TransformNode] =
-  let root = newTransformNode(prefix & "_root", scene)
+proc buildTankModel(prefix: string, bodyMat, darkMat, wheelMat: StandardMaterial, sg: ShadowGenerator, scene: Scene): tuple[root, turret: TransformNode] =
+  let root = newTransformNode(cstring(prefix & "_root"), scene)
 
   # 車体メイン装甲
-  let hull = createBox(prefix & "_hull", 2.2, 0.75, 3.8, scene)
+  let hull = createBox(cstring(prefix & "_hull"), 2.2, 0.75, 3.8, scene)
   hull.position = newVector3(0, 0.7, 0)
   hull.material = bodyMat
   hull.parent = root
   sg.addShadowCaster(hull, true)
 
   # 前面傾斜装甲
-  let frontSlope = createBox(prefix & "_slope", 2.15, 0.55, 1.0, scene)
+  let frontSlope = createBox(cstring(prefix & "_slope"), 2.15, 0.55, 1.0, scene)
   frontSlope.position = newVector3(0, 0.65, 1.8)
   frontSlope.rotation.x = 0.55
   frontSlope.material = bodyMat
@@ -89,57 +89,57 @@ proc buildTankModel(prefix: cstring, bodyMat, darkMat, wheelMat: StandardMateria
 
   # 左右の履帯（キャタピラ）とサイドスカート
   for side in [-1.0, 1.0]:
-    let track = createBox(prefix & "_track", 0.55, 0.65, 4.1, scene)
+    let track = createBox(cstring(prefix & "_track"), 0.55, 0.65, 4.1, scene)
     track.position = newVector3(side * 1.25, 0.35, 0)
     track.material = darkMat
     track.parent = root
     sg.addShadowCaster(track, true)
 
-    let skirt = createBox(prefix & "_skirt", 0.6, 0.25, 4.0, scene)
+    let skirt = createBox(cstring(prefix & "_skirt"), 0.6, 0.25, 4.0, scene)
     skirt.position = newVector3(side * 1.25, 0.75, 0)
     skirt.material = bodyMat
     skirt.parent = root
 
     # 転輪（片側5輪）
     for i in 0..4:
-      let wheel = createCylinder(prefix & "_wheel", 0.6, 0.52, 0.52, 16, scene)
+      let wheel = createCylinder(cstring(prefix & "_wheel"), 0.6, 0.52, 0.52, 16, scene)
       wheel.rotation.z = PI / 2.0
       wheel.position = newVector3(side * 1.25, 0.32, -1.5 + float(i) * 0.75)
       wheel.material = wheelMat
       wheel.parent = root
 
   # 砲塔ノード（独立して回転可能）
-  let turret = newTransformNode(prefix & "_turretNode", scene)
+  let turret = newTransformNode(cstring(prefix & "_turretNode"), scene)
   turret.position = newVector3(0, 1.1, -0.1)
   turret.parent = root
 
   # 砲塔本体
-  let turretMain = createBox(prefix & "_turret", 1.65, 0.65, 2.0, scene)
+  let turretMain = createBox(cstring(prefix & "_turret"), 1.65, 0.65, 2.0, scene)
   turretMain.position = newVector3(0, 0.3, 0)
   turretMain.material = bodyMat
   turretMain.parent = turret
   sg.addShadowCaster(turretMain, true)
 
   # 砲塔後部バスル（弾薬庫）
-  let bustle = createBox(prefix & "_bustle", 1.4, 0.5, 0.8, scene)
+  let bustle = createBox(cstring(prefix & "_bustle"), 1.4, 0.5, 0.8, scene)
   bustle.position = newVector3(0, 0.35, -1.1)
   bustle.material = bodyMat
   bustle.parent = turret
 
   # 車長用キューポラ（ハッチ）
-  let cupola = createCylinder(prefix & "_cupola", 0.25, 0.55, 0.6, 16, scene)
+  let cupola = createCylinder(cstring(prefix & "_cupola"), 0.25, 0.55, 0.6, 16, scene)
   cupola.position = newVector3(-0.4, 0.7, -0.3)
   cupola.material = darkMat
   cupola.parent = turret
 
   # 防盾（ガンマントレット）
-  let mantlet = createBox(prefix & "_mantlet", 0.7, 0.45, 0.5, scene)
+  let mantlet = createBox(cstring(prefix & "_mantlet"), 0.7, 0.45, 0.5, scene)
   mantlet.position = newVector3(0, 0.3, 1.05)
   mantlet.material = darkMat
   mantlet.parent = turret
 
   # 主砲身（円筒）
-  let barrel = createCylinder(prefix & "_barrel", 2.8, 0.18, 0.24, 16, scene)
+  let barrel = createCylinder(cstring(prefix & "_barrel"), 2.8, 0.18, 0.24, 16, scene)
   barrel.rotation.x = PI / 2.0
   barrel.position = newVector3(0, 0.3, 2.4)
   barrel.material = bodyMat
@@ -147,7 +147,7 @@ proc buildTankModel(prefix: cstring, bodyMat, darkMat, wheelMat: StandardMateria
   sg.addShadowCaster(barrel, true)
 
   # マズルブレーキ（砲口制退器）
-  let muzzle = createCylinder(prefix & "_muzzle", 0.45, 0.32, 0.32, 16, scene)
+  let muzzle = createCylinder(cstring(prefix & "_muzzle"), 0.45, 0.32, 0.32, 16, scene)
   muzzle.rotation.x = PI / 2.0
   muzzle.position = newVector3(0, 0.3, 3.8)
   muzzle.material = darkMat
@@ -234,7 +234,7 @@ proc main() =
     (28.0, 35.0, 4.0, 6.0, 4.0)
   ]
   for i, wd in wallData:
-    let w = createBox("wall_" & $i, wd[2], wd[3], wd[4], scene)
+    let w = createBox(cstring("wall_" & $i), wd[2], wd[3], wd[4], scene)
     w.position = newVector3(wd[0], wd[3] / 2.0, wd[1])
     w.material = concreteMat
     w.receiveShadows = true
@@ -323,7 +323,6 @@ proc main() =
         let dx = sx - enemies[j].position.x
         let dz = sz - enemies[j].position.z
         if sqrt(dx*dx + dz*dz) < 2.5:
-          # 敵戦車の全パーツを消去
           enemies[j].position.y = -100.0
           enemies.delete(j)
           hit = true
