@@ -21,6 +21,7 @@ type
   TransformNode {.importjs: "BABYLON.TransformNode".} = ref object
     position*: Vector3
     rotation*: Vector3
+    parent*: TransformNode
   Mesh {.importjs: "BABYLON.Mesh".} = ref object
     position*: Vector3
     rotation*: Vector3
