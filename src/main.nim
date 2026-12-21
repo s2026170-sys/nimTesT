@@ -130,10 +130,13 @@ proc main() =
   # tank.glb を読み込んで自機と敵に適用
   importMesh("", "./", "tank.glb", scene, proc(meshes: seq[Mesh]) =
     if meshes.len > 0:
-      meshes[0].parent = playerRoot
-      # サイズを適正値（1.2）にし、90度回転させて進行方向（奥）を向かせる
-      meshes[0].scaling = newVector3(1.2, 1.2, 1.2)
-      meshes[0].rotation.y = -PI / 2.0
+      # クォータニオン干渉を防ぐための専用ホルダノードを挟む
+      let playerHolder = newTransformNode("playerHolder", scene)
+      playerHolder.parent = playerRoot
+      playerHolder.scaling = newVector3(0.45, 0.45, 0.45)
+      playerHolder.rotation.y = -PI / 2.0
+      meshes[0].parent = playerHolder
+
       for m in meshes:
         sg.addShadowCaster(m, true)
 
@@ -142,7 +145,13 @@ proc main() =
         let eRoot = newTransformNode(cstring("enemy_" & $i), scene)
         eRoot.position = newVector3(pos[0], 0.0, pos[1])
         eRoot.rotation.y = pos[2]
-        let cloned = meshes[0].cloneMesh(cstring("eMesh_" & $i), eRoot)
+
+        let eHolder = newTransformNode(cstring("eHolder_" & $i), scene)
+        eHolder.parent = eRoot
+        eHolder.scaling = newVector3(0.45, 0.45, 0.45)
+        eHolder.rotation.y = -PI / 2.0
+
+        let cloned = meshes[0].cloneMesh(cstring("eMesh_" & $i), eHolder)
         sg.addShadowCaster(cloned, true)
         enemies.add(eRoot)
   )
