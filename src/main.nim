@@ -131,7 +131,9 @@ proc main() =
   importMesh("", "./", "tank.glb", scene, proc(meshes: seq[Mesh]) =
     if meshes.len > 0:
       meshes[0].parent = playerRoot
+      # サイズを適正値（1.2）にし、90度回転させて進行方向（奥）を向かせる
       meshes[0].scaling = newVector3(1.2, 1.2, 1.2)
+      meshes[0].rotation.y = -PI / 2.0
       for m in meshes:
         sg.addShadowCaster(m, true)
 
