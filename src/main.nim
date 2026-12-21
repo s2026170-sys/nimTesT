@@ -4,31 +4,54 @@ import std/[dom, math]
 type
   Engine {.importjs: "BABYLON.Engine".} = ref object
   Scene {.importjs: "BABYLON.Scene".} = ref object
+    clearColor*: Color4
   Vector3 {.importjs: "BABYLON.Vector3".} = ref object
     x*, y*, z*: float
   Color3 {.importjs: "BABYLON.Color3".} = ref object
+  Color4 {.importjs: "BABYLON.Color4".} = ref object
   Camera {.importjs: "BABYLON.FreeCamera".} = ref object
     position*: Vector3
-  Light {.importjs: "BABYLON.HemisphericLight".} = ref object
+  HemisphericLight {.importjs: "BABYLON.HemisphericLight".} = ref object
+    intensity*: float
+  DirectionalLight {.importjs: "BABYLON.DirectionalLight".} = ref object
+    position*: Vector3
+    intensity*: float
+  ShadowGenerator {.importjs: "BABYLON.ShadowGenerator".} = ref object
+    useBlurExponentialShadowMap*: bool
+  TransformNode {.importjs: "BABYLON.TransformNode".} = ref object
+    position*: Vector3
+    rotation*: Vector3
   Mesh {.importjs: "BABYLON.Mesh".} = ref object
     position*: Vector3
     rotation*: Vector3
+    scaling*: Vector3
     material*: StandardMaterial
+    parent*: TransformNode
+    receiveShadows*: bool
   StandardMaterial {.importjs: "BABYLON.StandardMaterial".} = ref object
     diffuseColor*: Color3
+    specularColor*: Color3
+    emissiveColor*: Color3
+    alpha*: float
 
 proc newEngine(canvas: Element, antialias: bool): Engine {.importjs: "new BABYLON.Engine(#, #)".}
 proc newScene(engine: Engine): Scene {.importjs: "new BABYLON.Scene(#)".}
 proc newVector3(x, y, z: float): Vector3 {.importjs: "new BABYLON.Vector3(#, #, #)".}
 proc newColor3(r, g, b: float): Color3 {.importjs: "new BABYLON.Color3(#, #, #)".}
+proc newColor4(r, g, b, a: float): Color4 {.importjs: "new BABYLON.Color4(#, #, #, #)".}
 proc newFreeCamera(name: cstring, pos: Vector3, scene: Scene): Camera {.importjs: "new BABYLON.FreeCamera(#, #, #)".}
-proc newHemisphericLight(name: cstring, dir: Vector3, scene: Scene): Light {.importjs: "new BABYLON.HemisphericLight(#, #, #)".}
+proc newHemisphericLight(name: cstring, dir: Vector3, scene: Scene): HemisphericLight {.importjs: "new BABYLON.HemisphericLight(#, #, #)".}
+proc newDirectionalLight(name: cstring, dir: Vector3, scene: Scene): DirectionalLight {.importjs: "new BABYLON.DirectionalLight(#, #, #)".}
+proc newShadowGenerator(size: int, light: DirectionalLight): ShadowGenerator {.importjs: "new BABYLON.ShadowGenerator(#, #)".}
+proc newTransformNode(name: cstring, scene: Scene): TransformNode {.importjs: "new BABYLON.TransformNode(#, #)".}
 proc newStandardMaterial(name: cstring, scene: Scene): StandardMaterial {.importjs: "new BABYLON.StandardMaterial(#, #)".}
 
 proc createBox(name: cstring, w, h, d: float, scene: Scene): Mesh {.importjs: "BABYLON.MeshBuilder.CreateBox(#, {width: #, height: #, depth: #}, #)".}
+proc createCylinder(name: cstring, h, dTop, dBot: float, tess: int, scene: Scene): Mesh {.importjs: "BABYLON.MeshBuilder.CreateCylinder(#, {height: #, diameterTop: #, diameterBottom: #, tessellation: #}, #)".}
 proc createSphere(name: cstring, diameter: float, scene: Scene): Mesh {.importjs: "BABYLON.MeshBuilder.CreateSphere(#, {diameter: #}, #)".}
 proc createGround(name: cstring, w, h: float, scene: Scene): Mesh {.importjs: "BABYLON.MeshBuilder.CreateGround(#, {width: #, height: #}, #)".}
 
+proc addShadowCaster(sg: ShadowGenerator, mesh: Mesh, includeDescendants: bool) {.importjs: "#.addShadowCaster(#, #)".}
 proc setTarget(cam: Camera, target: Vector3) {.importjs: "#.setTarget(#)".}
 proc render(scene: Scene) {.importjs: "#.render()".}
 proc runRenderLoop(engine: Engine, fn: proc()) {.importjs: "#.runRenderLoop(#)".}
@@ -41,60 +64,190 @@ type
     vx, vz: float
     life: int
 
-# --- メインゲーム処理 ---
+  Explosion = object
+    mesh: Mesh
+    life: int
+
+# --- 戦車3Dモデル構築プロシージャ ---
+proc buildTankModel(prefix: cstring, bodyMat, darkMat, wheelMat: StandardMaterial, sg: ShadowGenerator, scene: Scene): tuple[root, turret: TransformNode] =
+  let root = newTransformNode(prefix & "_root", scene)
+
+  # 車体メイン装甲
+  let hull = createBox(prefix & "_hull", 2.2, 0.75, 3.8, scene)
+  hull.position = newVector3(0, 0.7, 0)
+  hull.material = bodyMat
+  hull.parent = root
+  sg.addShadowCaster(hull, true)
+
+  # 前面傾斜装甲
+  let frontSlope = createBox(prefix & "_slope", 2.15, 0.55, 1.0, scene)
+  frontSlope.position = newVector3(0, 0.65, 1.8)
+  frontSlope.rotation.x = 0.55
+  frontSlope.material = bodyMat
+  frontSlope.parent = root
+  sg.addShadowCaster(frontSlope, true)
+
+  # 左右の履帯（キャタピラ）とサイドスカート
+  for side in [-1.0, 1.0]:
+    let track = createBox(prefix & "_track", 0.55, 0.65, 4.1, scene)
+    track.position = newVector3(side * 1.25, 0.35, 0)
+    track.material = darkMat
+    track.parent = root
+    sg.addShadowCaster(track, true)
+
+    let skirt = createBox(prefix & "_skirt", 0.6, 0.25, 4.0, scene)
+    skirt.position = newVector3(side * 1.25, 0.75, 0)
+    skirt.material = bodyMat
+    skirt.parent = root
+
+    # 転輪（片側5輪）
+    for i in 0..4:
+      let wheel = createCylinder(prefix & "_wheel", 0.6, 0.52, 0.52, 16, scene)
+      wheel.rotation.z = PI / 2.0
+      wheel.position = newVector3(side * 1.25, 0.32, -1.5 + float(i) * 0.75)
+      wheel.material = wheelMat
+      wheel.parent = root
+
+  # 砲塔ノード（独立して回転可能）
+  let turret = newTransformNode(prefix & "_turretNode", scene)
+  turret.position = newVector3(0, 1.1, -0.1)
+  turret.parent = root
+
+  # 砲塔本体
+  let turretMain = createBox(prefix & "_turret", 1.65, 0.65, 2.0, scene)
+  turretMain.position = newVector3(0, 0.3, 0)
+  turretMain.material = bodyMat
+  turretMain.parent = turret
+  sg.addShadowCaster(turretMain, true)
+
+  # 砲塔後部バスル（弾薬庫）
+  let bustle = createBox(prefix & "_bustle", 1.4, 0.5, 0.8, scene)
+  bustle.position = newVector3(0, 0.35, -1.1)
+  bustle.material = bodyMat
+  bustle.parent = turret
+
+  # 車長用キューポラ（ハッチ）
+  let cupola = createCylinder(prefix & "_cupola", 0.25, 0.55, 0.6, 16, scene)
+  cupola.position = newVector3(-0.4, 0.7, -0.3)
+  cupola.material = darkMat
+  cupola.parent = turret
+
+  # 防盾（ガンマントレット）
+  let mantlet = createBox(prefix & "_mantlet", 0.7, 0.45, 0.5, scene)
+  mantlet.position = newVector3(0, 0.3, 1.05)
+  mantlet.material = darkMat
+  mantlet.parent = turret
+
+  # 主砲身（円筒）
+  let barrel = createCylinder(prefix & "_barrel", 2.8, 0.18, 0.24, 16, scene)
+  barrel.rotation.x = PI / 2.0
+  barrel.position = newVector3(0, 0.3, 2.4)
+  barrel.material = bodyMat
+  barrel.parent = turret
+  sg.addShadowCaster(barrel, true)
+
+  # マズルブレーキ（砲口制退器）
+  let muzzle = createCylinder(prefix & "_muzzle", 0.45, 0.32, 0.32, 16, scene)
+  muzzle.rotation.x = PI / 2.0
+  muzzle.position = newVector3(0, 0.3, 3.8)
+  muzzle.material = darkMat
+  muzzle.parent = turret
+
+  result = (root, turret)
+
+# --- メイン処理 ---
 proc main() =
   let canvas = document.getElementById("renderCanvas")
   let engine = newEngine(canvas, true)
   let scene = newScene(engine)
 
-  # カメラとライト
-  let camera = newFreeCamera("cam", newVector3(0, 12, -18), scene)
-  let light = newHemisphericLight("light", newVector3(0.5, 1, -0.5), scene)
+  # 青空の背景色
+  scene.clearColor = newColor4(0.53, 0.75, 0.92, 1.0)
 
-  # マテリアル（色）作成
+  # カメラとライティング
+  let camera = newFreeCamera("cam", newVector3(0, 8, -16), scene)
+  let hemiLight = newHemisphericLight("hemi", newVector3(0, 1, 0), scene)
+  hemiLight.intensity = 0.55
+
+  let sunLight = newDirectionalLight("sun", newVector3(-0.6, -1.0, 0.5), scene)
+  sunLight.position = newVector3(40, 80, -40)
+  sunLight.intensity = 0.9
+
+  # リアルな影の生成器
+  let sg = newShadowGenerator(2048, sunLight)
+  sg.useBlurExponentialShadowMap = true
+
+  # マテリアル設定
   let groundMat = newStandardMaterial("groundMat", scene)
-  groundMat.diffuseColor = newColor3(0.35, 0.45, 0.3) # 草原の色
+  groundMat.diffuseColor = newColor3(0.32, 0.42, 0.26)
+  groundMat.specularColor = newColor3(0.05, 0.05, 0.05)
 
-  let tankMat = newStandardMaterial("tankMat", scene)
-  tankMat.diffuseColor = newColor3(0.2, 0.35, 0.2) # 戦車の深緑
+  let playerGreen = newStandardMaterial("playerGreen", scene)
+  playerGreen.diffuseColor = newColor3(0.24, 0.36, 0.22)
+  playerGreen.specularColor = newColor3(0.2, 0.2, 0.2)
 
-  let targetMat = newStandardMaterial("targetMat", scene)
-  targetMat.diffuseColor = newColor3(0.85, 0.2, 0.2) # 標的の赤
+  let darkMetal = newStandardMaterial("darkMetal", scene)
+  darkMetal.diffuseColor = newColor3(0.14, 0.15, 0.14)
+
+  let wheelRubber = newStandardMaterial("wheelRubber", scene)
+  wheelRubber.diffuseColor = newColor3(0.22, 0.24, 0.22)
+
+  let enemyRed = newStandardMaterial("enemyRed", scene)
+  enemyRed.diffuseColor = newColor3(0.65, 0.22, 0.20)
+
+  let concreteMat = newStandardMaterial("concreteMat", scene)
+  concreteMat.diffuseColor = newColor3(0.62, 0.60, 0.56)
 
   let shellMat = newStandardMaterial("shellMat", scene)
-  shellMat.diffuseColor = newColor3(1.0, 0.8, 0.1) # 砲弾の黄色
+  shellMat.diffuseColor = newColor3(1.0, 0.85, 0.2)
+  shellMat.emissiveColor = newColor3(0.8, 0.5, 0.0)
 
-  # 地面（フィールド）
-  let ground = createGround("ground", 120.0, 120.0, scene)
+  let expMat = newStandardMaterial("expMat", scene)
+  expMat.diffuseColor = newColor3(1.0, 0.4, 0.05)
+  expMat.emissiveColor = newColor3(1.0, 0.3, 0.0)
+  expMat.alpha = 0.85
+
+  # 地面（影を受け取る）
+  let ground = createGround("ground", 200.0, 200.0, scene)
   ground.material = groundMat
+  ground.receiveShadows = true
 
-  # 自機（戦車）のパーツ作成
-  let tankBody = createBox("tankBody", 2.4, 1.0, 3.6, scene)
-  tankBody.position.y = 0.5
-  tankBody.material = tankMat
+  # 自機戦車の生成
+  let playerTank = buildTankModel("player", playerGreen, darkMetal, wheelRubber, sg, scene)
 
-  let tankTurret = createBox("tankTurret", 1.5, 0.7, 1.8, scene)
-  tankTurret.position.y = 1.3
-  tankTurret.material = tankMat
+  # 敵戦車（ターゲット）の生成
+  var enemies: seq[TransformNode] = @[]
+  let enemyPositions = [(0.0, 30.0, PI), (-22.0, 42.0, PI * 0.8), (24.0, 45.0, -PI * 0.85), (-30.0, 18.0, PI * 0.5), (32.0, 22.0, -PI * 0.6)]
+  for i, pos in enemyPositions:
+    let eTank = buildTankModel("enemy_" & $i, enemyRed, darkMetal, wheelRubber, sg, scene)
+    eTank.root.position = newVector3(pos[0], 0.0, pos[1])
+    eTank.root.rotation.y = pos[2]
+    enemies.add(eTank.root)
 
-  let tankBarrel = createBox("tankBarrel", 0.25, 0.25, 2.5, scene)
-  tankBarrel.position.y = 1.3
-  tankBarrel.material = tankMat
-
-  # 標的（敵ターゲット）をいくつか配置
-  var targets: seq[Mesh] = @[]
-  let positions = [(0.0, 25.0), (-18.0, 35.0), (20.0, 40.0), (-25.0, 15.0), (28.0, 20.0)]
-  for i, pos in positions:
-    let t = createBox("target_" & $i, 3.0, 3.0, 3.0, scene)
-    t.position = newVector3(pos[0], 1.5, pos[1])
-    t.material = targetMat
-    targets.add(t)
+  # 遮蔽物（コンクリート壁・建物）の配置
+  var walls: seq[Mesh] = @[]
+  let wallData = [
+    (-10.0, 15.0, 6.0, 2.5, 1.5),
+    (12.0, 20.0, 5.0, 3.0, 2.0),
+    (0.0, 48.0, 14.0, 4.0, 3.0),
+    (-28.0, 32.0, 4.0, 5.0, 4.0),
+    (28.0, 35.0, 4.0, 6.0, 4.0)
+  ]
+  for i, wd in wallData:
+    let w = createBox("wall_" & $i, wd[2], wd[3], wd[4], scene)
+    w.position = newVector3(wd[0], wd[3] / 2.0, wd[1])
+    w.material = concreteMat
+    w.receiveShadows = true
+    sg.addShadowCaster(w, true)
+    walls.add(w)
 
   # 状態変数
   var tankX = 0.0
   var tankZ = 0.0
-  var tankAngle = 0.0
+  var hullAngle = 0.0
+  var turretAngle = 0.0 # 車体に対する砲塔の相対角度
   var shells: seq[Shell] = @[]
+  var explosions: seq[Explosion] = @[]
   var cooldown = 0
 
   # キー入力管理
@@ -108,51 +261,50 @@ proc main() =
     if ke.keyCode < 256: keys[ke.keyCode] = false
   )
 
-  # 毎フレームのゲームループ（1秒間に60回実行）
+  # メインゲームループ
   engine.runRenderLoop(proc() =
     if cooldown > 0: dec cooldown
 
-    # 旋回（A: 65, D: 68）
-    if keys[65]: tankAngle -= 0.035
-    if keys[68]: tankAngle += 0.035
+    # 車体旋回（A: 65, D: 68）
+    if keys[65]: hullAngle -= 0.025
+    if keys[68]: hullAngle += 0.025
+
+    # 砲塔旋回（Q: 81, E: 69）
+    if keys[81]: turretAngle -= 0.035
+    if keys[69]: turretAngle += 0.035
 
     # 前進・後退（W: 87, S: 83）
     var speed = 0.0
-    if keys[87]: speed = 0.25
-    if keys[83]: speed = -0.15
+    if keys[87]: speed = 0.22
+    if keys[83]: speed = -0.12
 
-    tankX += sin(tankAngle) * speed
-    tankZ += cos(tankAngle) * speed
+    tankX += sin(hullAngle) * speed
+    tankZ += cos(hullAngle) * speed
 
-    # 戦車パーツの位置・角度を同期
-    tankBody.position.x = tankX
-    tankBody.position.z = tankZ
-    tankBody.rotation.y = tankAngle
+    playerTank.root.position.x = tankX
+    playerTank.root.position.z = tankZ
+    playerTank.root.rotation.y = hullAngle
+    playerTank.turret.rotation.y = turretAngle
 
-    tankTurret.position.x = tankX
-    tankTurret.position.z = tankZ
-    tankTurret.rotation.y = tankAngle
+    # 砲塔のワールド角度（車体＋砲塔）
+    let totalAngle = hullAngle + turretAngle
 
-    tankBarrel.position.x = tankX + sin(tankAngle) * 1.5
-    tankBarrel.position.z = tankZ + cos(tankAngle) * 1.5
-    tankBarrel.rotation.y = tankAngle
-
-    # 砲弾発射（スペースキー: 32）
+    # 主砲発射（スペースキー: 32）
     if keys[32] and cooldown == 0:
-      let sMesh = createSphere("shell", 0.4, scene)
+      let sMesh = createSphere("shell", 0.35, scene)
       sMesh.position = newVector3(
-        tankX + sin(tankAngle) * 2.8,
-        1.3,
-        tankZ + cos(tankAngle) * 2.8
+        tankX + sin(totalAngle) * 4.2,
+        1.4,
+        tankZ + cos(totalAngle) * 4.2
       )
       sMesh.material = shellMat
       shells.add(Shell(
         mesh: sMesh,
-        vx: sin(tankAngle) * 1.1,
-        vz: cos(tankAngle) * 1.1,
+        vx: sin(totalAngle) * 1.4,
+        vz: cos(totalAngle) * 1.4,
         life: 90
       ))
-      cooldown = 20
+      cooldown = 25
 
     # 砲弾の移動と当たり判定
     var i = 0
@@ -162,28 +314,57 @@ proc main() =
       dec shells[i].life
 
       var hit = false
+      let sx = shells[i].mesh.position.x
+      let sz = shells[i].mesh.position.z
+
+      # 敵戦車との判定
       var j = 0
-      while j < targets.len:
-        let dx = shells[i].mesh.position.x - targets[j].position.x
-        let dz = shells[i].mesh.position.z - targets[j].position.z
-        if sqrt(dx*dx + dz*dz) < 2.0:
-          targets[j].dispose()
-          targets.delete(j)
+      while j < enemies.len:
+        let dx = sx - enemies[j].position.x
+        let dz = sz - enemies[j].position.z
+        if sqrt(dx*dx + dz*dz) < 2.5:
+          # 敵戦車の全パーツを消去
+          enemies[j].position.y = -100.0
+          enemies.delete(j)
           hit = true
           break
         inc j
 
+      # 壁との当たり判定
+      if not hit:
+        for w in walls:
+          if abs(sx - w.position.x) < 2.5 and abs(sz - w.position.z) < 1.5:
+            hit = true
+            break
+
       if hit or shells[i].life <= 0:
+        if hit:
+          let expMesh = createSphere("exp", 1.5, scene)
+          expMesh.position = newVector3(sx, 1.2, sz)
+          expMesh.material = expMat
+          explosions.add(Explosion(mesh: expMesh, life: 15))
         shells[i].mesh.dispose()
         shells.delete(i)
       else:
         inc i
 
-    # カメラが戦車の後ろを追従する
-    camera.position.x = tankX - sin(tankAngle) * 14.0
-    camera.position.z = tankZ - cos(tankAngle) * 14.0
-    camera.position.y = 7.0
-    camera.setTarget(newVector3(tankX + sin(tankAngle) * 5.0, 1.5, tankZ + cos(tankAngle) * 5.0))
+    # 爆発エフェクトのアニメーション
+    var k = 0
+    while k < explosions.len:
+      dec explosions[k].life
+      let scale = 1.0 + float(15 - explosions[k].life) * 0.25
+      explosions[k].mesh.scaling = newVector3(scale, scale, scale)
+      if explosions[k].life <= 0:
+        explosions[k].mesh.dispose()
+        explosions.delete(k)
+      else:
+        inc k
+
+    # カメラは砲塔の向きに合わせて追従（照準しやすいTPS視点）
+    camera.position.x = tankX - sin(totalAngle) * 12.0
+    camera.position.z = tankZ - cos(totalAngle) * 12.0
+    camera.position.y = 5.5
+    camera.setTarget(newVector3(tankX + sin(totalAngle) * 8.0, 1.8, tankZ + cos(totalAngle) * 8.0))
 
     scene.render()
   )
